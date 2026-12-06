@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>계산기</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: #1c1c1e; font-family: -apple-system, "Segoe UI", sans-serif;
+  }
+  .calc { width: 320px; padding: 16px; background: #000; border-radius: 24px; }
+  .screen { height: 110px; padding: 8px 12px; text-align: right; display: flex;
+    flex-direction: column; justify-content: flex-end; overflow: hidden; }
+  .history { color: #8e8e93; font-size: 18px; min-height: 24px; white-space: nowrap; overflow: hidden; }
+  .display {
+    color: #fff; font-size: 40px; line-height: 1.2;
+    word-break: break-all; text-align: right;
+  }
+  .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  button {
+    height: 64px; border: 0; border-radius: 32px; font-size: 24px; cursor: pointer;
+    background: #333; color: #fff; transition: filter .1s;
+  }
+  button:hover { filter: brightness(1.25); }
+  button:active { filter: brightness(1.5); }
+  button.fn { background: #a5a5a5; color: #000; }
+  button.op { background: #ff9f0a; }
+  button.op.active { background: #fff; color: #ff9f0a; }
+  button.zero { grid-column: span 2; text-align: left; padding-left: 26px; }
+</style>
+</head>
+<body>
+<div class="calc">
+  <div class="screen">
+    <div class="history" id="history"></div>
+    <div class="display" id="display">0</div>
+  </div>
+  <div class="keys" id="keys">
+    <button class="fn" data-action="clear">AC</button>
+    <button class="fn" data-action="sign">±</button>
+    <button class="fn" data-action="percent">%</button>
+    <button class="op" data-action="op" data-value="/">÷</button>
+
+    <button data-action="num" data-value="7">7</button>
+    <button data-action="num" data-value="8">8</button>
+    <button data-action="num" data-value="9">9</button>
+    <button class="op" data-action="op" data-value="*">×</button>
+
+    <button data-action="num" data-value="4">4</button>
+    <button data-action="num" data-value="5">5</button>
+    <button data-action="num" data-value="6">6</button>
+    <button class="op" data-action="op" data-value="-">−</button>
+
+    <button data-action="num" data-value="1">1</button>
+    <button data-action="num" data-value="2">2</button>
+    <button data-action="num" data-value="3">3</button>
+    <button class="op" data-action="op" data-value="+">+</button>
+
+    <button class="zero" data-action="num" data-value="0">0</button>
+    <button data-action="dot">.</button>
+    <button class="op" data-action="equals">=</button>
+  </div>
+</div>
+
+<script>
+  const display = document.getElementById('display');
+  const historyEl = document.getElementById('history');
+  const keys = document.getElementById('keys');
+  const SYMBOL = { '+': '+', '-': '−', '*': '×', '/': '÷' };
+
+  // 상태: 수식 토큰(숫자/연산자 문자열 배열) + 지금 입력 중인 숫자
+  let tokens = [];        // 예: ['12', '+', '3', '×']
+  let current = '0';      // 입력 중인 숫자. 연산자 직후에는 '' (아직 입력 전)
+  let justEvaluated = false;
+  let error = false;
+  let historyText = '';
+
+  // 두 수와 연산자를 받아 결과(number)를 반환한다.
+  // 0으로 나누면 null 을 반환해 "오류" 상태로 처리한다.
+  function compute(a, op, b) {
+    let result;
+    switch (op) {
+      case '+': result = a + b; break;
+      case '-': result = a - b; break;
+      case '*': result = a * b; break;
+      case '/':
+        if (b === 0) return null; // 0으로 나누기 → 오류 처리
+        result = a / b;
+        break;
+      default: return b;
+    }
+    return parseFloat(result.toPrecision(12)); // 부동소수점 오차 정리 (0.1+0.2 → 0.3)
+  }
+
+  // 수식 전체를 우선순위(× ÷ 먼저, + − 나중)에 따라 계산한다. 실패하면 null.
+  function evaluate(list) {
+    // 1단계: × ÷ 를 먼저 처리
+    const stack = [parseFloat(list[0])];
+    const ops = [];
+    for (let i = 1; i < list.length; i += 2) {
+      const op = list[i], n = parseFloat(list[i + 1]);
+      if (op === '*' || op === '/') {
+        const r = compute(stack.pop(), op, n);
+        if (r === null) return null;
+        stack.push(r);
+      } else { ops.push(op); stack.push(n); }
+    }
+    // 2단계: + − 를 왼쪽부터 처리
+    let total = stack[0];
+    for (let i = 0; i < ops.length; i++) total = compute(total, ops[i], stack[i + 1]);
+    return total;
+  }
+
+  function exprText() {
+    return [...tokens.map(t => SYMBOL[t] || t), current].filter(x => x !== '').join(' ');
+  }
+
+  function render() {
+    const text = error ? '오류' : exprText();
+    display.textContent = text;
+    historyEl.textContent = historyText;
+    display.style.fontSize = text.length > 24 ? '22px' : text.length > 14 ? '30px' : '40px';
+  }
+
+  function reset() {
+    tokens = []; current = '0'; justEvaluated = false; error = false; historyText = '';
+  }
+
+  function inputNumber(d) {
+    if (error || justEvaluated) { reset(); current = ''; }
+    if (current === '0') current = d;
+    else if (current.replace(/[-.]/g, '').length < 12) current += d;
+  }
+
+  function inputDot() {
+    if (error || justEvaluated) { reset(); current = ''; }
+    if (current === '') current = '0.';
+    else if (!current.includes('.')) current += '.';
+  }
+
+  function chooseOperator(op) {
+    if (error) return;
+    if (justEvaluated) { tokens = []; justEvaluated = false; historyText = ''; }
+    if (current === '') {
+      tokens[tokens.length - 1] = op;       // 연산자를 연속으로 누르면 교체
+    } else {
+      tokens.push(current, op);
+      current = '';
+    }
+  }
+
+  function equals() {
+    if (error || justEvaluated) return;
+    const list = current === '' ? tokens.slice(0, -1) : [...tokens, current];
+    if (list.length < 3) return;             // 계산할 수식이 없음
+    const result = evaluate(list);
+    historyText = list.map(t => SYMBOL[t] || t).join(' ') + ' =';
+    if (result === null || !isFinite(result)) { error = true; return; }
+    tokens = []; current = String(result); justEvaluated = true;
+  }
+
+  function backspace() {
+    if (error || justEvaluated) return;
+    if (current === '') { tokens.pop(); current = tokens.pop() ?? '0'; return; } // 연산자 지우고 앞 숫자 복원
+    current = current.length > 1 && !(current.length === 2 && current[0] === '-') ? current.slice(0, -1) : '0';
+  }
+
+  function handle(action, value) {
+    switch (action) {
+      case 'num': inputNumber(value); break;
+      case 'dot': inputDot(); break;
+      case 'op': chooseOperator(value); break;
+      case 'equals': equals(); break;
+      case 'clear': reset(); break;
+      case 'back': backspace(); break;
+      case 'sign':
+        if (!error && current !== '' && current !== '0') current = current.startsWith('-') ? current.slice(1) : '-' + current;
+        break;
+      case 'percent':
+        if (!error && current !== '') current = String(parseFloat((parseFloat(current) / 100).toPrecision(12)));
+        break;
+    }
+    render();
+  }
+
+  // 이벤트 위임: 컨테이너 하나로 모든 버튼 처리
+  keys.addEventListener('click', e => {
+    const btn = e.target.closest('button');
+    if (btn) handle(btn.dataset.action, btn.dataset.value);
+  });
+
+  // 키보드 지원
+  document.addEventListener('keydown', e => {
+    if (/^[0-9]$/.test(e.key)) handle('num', e.key);
+    else if (['+', '-', '*', '/'].includes(e.key)) { e.preventDefault(); handle('op', e.key); }
+    else if (e.key === '.') handle('dot');
+    else if (e.key === 'Enter' || e.key === '=') { e.preventDefault(); handle('equals'); }
+    else if (e.key === 'Backspace') handle('back');
+    else if (e.key === 'Escape') handle('clear');
+    else if (e.key === '%') handle('percent');
+  });
+
+  render();
+</script>
+</body>
+</html>
